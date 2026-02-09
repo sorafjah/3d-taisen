@@ -1,0 +1,655 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>サイバーパンク シューター - モバイル対応</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+            -webkit-user-select: none;
+            user-select: none;
+            touch-action: none;
+        }
+        
+        body {
+            width: 100vw;
+            height: 100vh;
+            overflow: hidden;
+            background: #000;
+            font-family: 'Courier New', monospace;
+            touch-action: none;
+        }
+        
+        #gameCanvas {
+            width: 100vw;
+            height: 100vh;
+            display: block;
+            touch-action: none;
+        }
+        
+        #ui {
+            position: fixed;
+            top: 20px;
+            left: 50%;
+            transform: translateX(-50%);
+            color: #0ff;
+            font-size: 18px;
+            text-shadow: 0 0 10px #0ff;
+            z-index: 10;
+            pointer-events: none;
+        }
+        
+        #hpBar {
+            position: fixed;
+            top: 60px;
+            left: 50%;
+            transform: translateX(-50%);
+            width: 200px;
+            height: 20px;
+            background: rgba(0, 0, 0, 0.5);
+            border: 2px solid #0ff;
+            z-index: 10;
+            pointer-events: none;
+        }
+        
+        #hpFill {
+            height: 100%;
+            background: linear-gradient(90deg, #f00, #0ff);
+            width: 100%;
+            transition: width 0.3s;
+        }
+        
+        #enemyHpBar {
+            position: fixed;
+            top: 100px;
+            left: 50%;
+            transform: translateX(-50%);
+            width: 200px;
+            height: 20px;
+            background: rgba(0, 0, 0, 0.5);
+            border: 2px solid #f0f;
+            z-index: 10;
+            pointer-events: none;
+            display: none;
+        }
+        
+        #enemyHpFill {
+            height: 100%;
+            background: linear-gradient(90deg, #f0f, #ff0);
+            width: 100%;
+            transition: width 0.3s;
+        }
+        
+        #winMessage {
+            position: fixed;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            font-size: 48px;
+            color: #0ff;
+            text-shadow: 0 0 20px #0ff, 0 0 40px #0ff;
+            display: none;
+            z-index: 20;
+            pointer-events: none;
+        }
+        
+        /* バーチャルジョイスティック */
+        #joystickContainer {
+            position: fixed;
+            bottom: 40px;
+            left: 40px;
+            width: 120px;
+            height: 120px;
+            z-index: 100;
+        }
+        
+        #joystickBase {
+            width: 100%;
+            height: 100%;
+            background: radial-gradient(circle, rgba(0, 255, 255, 0.2), rgba(0, 255, 255, 0.05));
+            border: 3px solid rgba(0, 255, 255, 0.5);
+            border-radius: 50%;
+            position: relative;
+        }
+        
+        #joystickStick {
+            width: 50px;
+            height: 50px;
+            background: radial-gradient(circle, rgba(0, 255, 255, 0.8), rgba(0, 255, 255, 0.4));
+            border: 2px solid #0ff;
+            border-radius: 50%;
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            box-shadow: 0 0 15px #0ff;
+        }
+        
+        /* 攻撃ボタン */
+        #attackButton {
+            position: fixed;
+            bottom: 40px;
+            right: 40px;
+            width: 100px;
+            height: 100px;
+            background: radial-gradient(circle, rgba(255, 0, 100, 0.6), rgba(255, 0, 100, 0.2));
+            border: 4px solid rgba(255, 0, 100, 0.8);
+            border-radius: 50%;
+            z-index: 100;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-size: 14px;
+            color: #fff;
+            text-shadow: 0 0 10px #f0f;
+            font-weight: bold;
+            box-shadow: 0 0 20px rgba(255, 0, 100, 0.5);
+            transition: transform 0.1s;
+        }
+        
+        #attackButton:active {
+            transform: scale(0.9);
+            background: radial-gradient(circle, rgba(255, 0, 100, 0.9), rgba(255, 0, 100, 0.4));
+        }
+    </style>
+</head>
+<body>
+    <div id="ui">HP: <span id="playerHp">100</span> | ENEMY HP: <span id="enemyHp">100</span></div>
+    <div id="hpBar"><div id="hpFill"></div></div>
+    <div id="enemyHpBar"><div id="enemyHpFill"></div></div>
+    <div id="winMessage">YOU WIN!</div>
+    
+    <!-- バーチャルジョイスティック -->
+    <div id="joystickContainer">
+        <div id="joystickBase">
+            <div id="joystickStick"></div>
+        </div>
+    </div>
+    
+    <!-- 攻撃ボタン -->
+    <div id="attackButton">FIRE</div>
+    
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <script>
+        // ゲーム状態
+        const gameState = {
+            playerHp: 100,
+            enemyHp: 100,
+            isGameOver: false
+        };
+        
+        // タッチ入力管理
+        const touchInput = {
+            joystick: { active: false, x: 0, y: 0, touchId: null },
+            camera: { active: false, startX: 0, startY: 0, touchId: null },
+            attack: { active: false }
+        };
+        
+        // Three.js セットアップ
+        const scene = new THREE.Scene();
+        scene.background = new THREE.Color(0x000510);
+        scene.fog = new THREE.Fog(0x000510, 10, 50);
+        
+        const camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 1000);
+        const renderer = new THREE.WebGLRenderer({ antialias: true, canvas: document.getElementById('gameCanvas') || undefined });
+        renderer.setSize(window.innerWidth, window.innerHeight);
+        if (!document.getElementById('gameCanvas')) {
+            renderer.domElement.id = 'gameCanvas';
+            document.body.appendChild(renderer.domElement);
+        }
+        
+        // ライティング
+        const ambientLight = new THREE.AmbientLight(0x404040, 1.5);
+        scene.add(ambientLight);
+        
+        const directionalLight = new THREE.DirectionalLight(0x00ffff, 0.8);
+        directionalLight.position.set(5, 10, 5);
+        scene.add(directionalLight);
+        
+        const directionalLight2 = new THREE.DirectionalLight(0xff00ff, 0.5);
+        directionalLight2.position.set(-5, 5, -5);
+        scene.add(directionalLight2);
+        
+        // グリッド床
+        const gridSize = 50;
+        const gridDivisions = 50;
+        const gridHelper = new THREE.GridHelper(gridSize, gridDivisions, 0x00ffff, 0xff00ff);
+        gridHelper.material.opacity = 0.3;
+        gridHelper.material.transparent = true;
+        scene.add(gridHelper);
+        
+        // プレイヤーロボット作成
+        function createPlayer() {
+            const player = new THREE.Group();
+            
+            // 胴体
+            const bodyGeo = new THREE.BoxGeometry(0.8, 1.2, 0.6);
+            const bodyMat = new THREE.MeshPhongMaterial({ color: 0x00ffff, emissive: 0x00ffff, emissiveIntensity: 0.3 });
+            const body = new THREE.Mesh(bodyGeo, bodyMat);
+            body.position.y = 0.6;
+            player.add(body);
+            
+            // 頭
+            const headGeo = new THREE.BoxGeometry(0.5, 0.5, 0.5);
+            const headMat = new THREE.MeshPhongMaterial({ color: 0x0088ff, emissive: 0x0088ff, emissiveIntensity: 0.4 });
+            const head = new THREE.Mesh(headGeo, headMat);
+            head.position.y = 1.5;
+            player.add(head);
+            
+            // 腕
+            const armGeo = new THREE.CylinderGeometry(0.12, 0.12, 0.8, 8);
+            const armMat = new THREE.MeshPhongMaterial({ color: 0x00ccff });
+            
+            const leftArm = new THREE.Mesh(armGeo, armMat);
+            leftArm.position.set(-0.5, 0.6, 0);
+            player.add(leftArm);
+            
+            const rightArm = new THREE.Mesh(armGeo, armMat);
+            rightArm.position.set(0.5, 0.6, 0);
+            player.add(rightArm);
+            
+            // 武器
+            const weaponGeo = new THREE.BoxGeometry(0.15, 0.15, 1);
+            const weaponMat = new THREE.MeshPhongMaterial({ color: 0xffff00, emissive: 0xffff00, emissiveIntensity: 0.5 });
+            const weapon = new THREE.Mesh(weaponGeo, weaponMat);
+            weapon.position.set(0.5, 0.6, -0.7);
+            player.add(weapon);
+            
+            player.position.set(0, 0, 5);
+            return player;
+        }
+        
+        // 敵ロボット作成
+        function createEnemy() {
+            const enemy = new THREE.Group();
+            
+            const bodyGeo = new THREE.BoxGeometry(0.8, 1.2, 0.6);
+            const bodyMat = new THREE.MeshPhongMaterial({ color: 0xff00ff, emissive: 0xff00ff, emissiveIntensity: 0.3 });
+            const body = new THREE.Mesh(bodyGeo, bodyMat);
+            body.position.y = 0.6;
+            enemy.add(body);
+            
+            const headGeo = new THREE.BoxGeometry(0.5, 0.5, 0.5);
+            const headMat = new THREE.MeshPhongMaterial({ color: 0xff0088, emissive: 0xff0088, emissiveIntensity: 0.4 });
+            const head = new THREE.Mesh(headGeo, headMat);
+            head.position.y = 1.5;
+            enemy.add(head);
+            
+            const armGeo = new THREE.CylinderGeometry(0.12, 0.12, 0.8, 8);
+            const armMat = new THREE.MeshPhongMaterial({ color: 0xff00cc });
+            
+            const leftArm = new THREE.Mesh(armGeo, armMat);
+            leftArm.position.set(-0.5, 0.6, 0);
+            enemy.add(leftArm);
+            
+            const rightArm = new THREE.Mesh(armGeo, armMat);
+            rightArm.position.set(0.5, 0.6, 0);
+            enemy.add(rightArm);
+            
+            const weaponGeo = new THREE.BoxGeometry(0.15, 0.15, 1);
+            const weaponMat = new THREE.MeshPhongMaterial({ color: 0xff4400, emissive: 0xff4400, emissiveIntensity: 0.5 });
+            const weapon = new THREE.Mesh(weaponGeo, weaponMat);
+            weapon.position.set(0.5, 0.6, 0.7);
+            enemy.add(weapon);
+            
+            enemy.position.set(0, 0, -10);
+            enemy.userData.originalColor = 0xff00ff;
+            enemy.userData.hitTime = 0;
+            return enemy;
+        }
+        
+        const player = createPlayer();
+        const enemy = createEnemy();
+        scene.add(player);
+        scene.add(enemy);
+        
+        // カメラ設定
+        camera.position.set(0, 3, 8);
+        camera.lookAt(player.position);
+        
+        let cameraAngle = 0;
+        let cameraPitch = 0.3;
+        
+        // 弾丸配列
+        const bullets = [];
+        const enemyBullets = [];
+        
+        function createBullet(position, direction, isEnemy = false) {
+            const geometry = new THREE.SphereGeometry(0.1, 8, 8);
+            const material = new THREE.MeshBasicMaterial({ 
+                color: isEnemy ? 0xff0000 : 0x00ff00,
+                emissive: isEnemy ? 0xff0000 : 0x00ff00,
+                emissiveIntensity: 1
+            });
+            const bullet = new THREE.Mesh(geometry, material);
+            bullet.position.copy(position);
+            bullet.userData.velocity = direction.clone().multiplyScalar(0.5);
+            bullet.userData.life = 100;
+            scene.add(bullet);
+            
+            if (isEnemy) {
+                enemyBullets.push(bullet);
+            } else {
+                bullets.push(bullet);
+            }
+        }
+        
+        // 射撃処理
+        let lastShot = 0;
+        function shoot() {
+            if (gameState.isGameOver) return;
+            const now = Date.now();
+            if (now - lastShot < 300) return;
+            lastShot = now;
+            
+            const direction = new THREE.Vector3(0, 0, -1);
+            direction.applyAxisAngle(new THREE.Vector3(0, 1, 0), cameraAngle);
+            
+            const bulletPos = player.position.clone();
+            bulletPos.y += 1;
+            bulletPos.add(direction.clone().multiplyScalar(1));
+            
+            createBullet(bulletPos, direction, false);
+        }
+        
+        // 敵AI
+        let lastEnemyShot = 0;
+        function enemyAI() {
+            if (gameState.isGameOver) return;
+            
+            const now = Date.now();
+            if (now - lastEnemyShot > 1500) {
+                lastEnemyShot = now;
+                
+                const direction = player.position.clone().sub(enemy.position).normalize();
+                const bulletPos = enemy.position.clone();
+                bulletPos.y += 1;
+                
+                createBullet(bulletPos, direction, true);
+            }
+        }
+        
+        // 当たり判定
+        function checkCollisions() {
+            // プレイヤーの弾と敵
+            for (let i = bullets.length - 1; i >= 0; i--) {
+                const bullet = bullets[i];
+                const dist = bullet.position.distanceTo(enemy.position);
+                
+                if (dist < 1) {
+                    scene.remove(bullet);
+                    bullets.splice(i, 1);
+                    
+                    gameState.enemyHp -= 10;
+                    document.getElementById('enemyHp').textContent = Math.max(0, gameState.enemyHp);
+                    document.getElementById('enemyHpFill').style.width = Math.max(0, gameState.enemyHp) + '%';
+                    document.getElementById('enemyHpBar').style.display = 'block';
+                    
+                    // ヒットエフェクト
+                    enemy.children.forEach(child => {
+                        if (child.material) {
+                            child.material.emissive.setHex(0xffffff);
+                            child.material.emissiveIntensity = 1;
+                        }
+                    });
+                    enemy.userData.hitTime = Date.now();
+                    
+                    if (gameState.enemyHp <= 0) {
+                        gameState.isGameOver = true;
+                        document.getElementById('winMessage').style.display = 'block';
+                    }
+                }
+            }
+            
+            // 敵の弾とプレイヤー
+            for (let i = enemyBullets.length - 1; i >= 0; i--) {
+                const bullet = enemyBullets[i];
+                const dist = bullet.position.distanceTo(player.position);
+                
+                if (dist < 1) {
+                    scene.remove(bullet);
+                    enemyBullets.splice(i, 1);
+                    
+                    gameState.playerHp -= 10;
+                    document.getElementById('playerHp').textContent = Math.max(0, gameState.playerHp);
+                    document.getElementById('hpFill').style.width = Math.max(0, gameState.playerHp) + '%';
+                    
+                    if (gameState.playerHp <= 0) {
+                        gameState.isGameOver = true;
+                    }
+                }
+            }
+        }
+        
+        // タッチイベント処理
+        function handleTouchStart(e) {
+            e.preventDefault();
+            
+            for (let i = 0; i < e.changedTouches.length; i++) {
+                const touch = e.changedTouches[i];
+                const rect = renderer.domElement.getBoundingClientRect();
+                const x = touch.clientX - rect.left;
+                const y = touch.clientY - rect.top;
+                
+                // ジョイスティック判定
+                const joystickRect = document.getElementById('joystickContainer').getBoundingClientRect();
+                if (x >= joystickRect.left && x <= joystickRect.right &&
+                    y >= joystickRect.top && y <= joystickRect.bottom) {
+                    touchInput.joystick.active = true;
+                    touchInput.joystick.touchId = touch.identifier;
+                    continue;
+                }
+                
+                // 攻撃ボタン判定
+                const attackRect = document.getElementById('attackButton').getBoundingClientRect();
+                if (x >= attackRect.left && x <= attackRect.right &&
+                    y >= attackRect.top && y <= attackRect.bottom) {
+                    touchInput.attack.active = true;
+                    shoot();
+                    continue;
+                }
+                
+                // カメラ操作（それ以外の領域）
+                if (!touchInput.camera.active) {
+                    touchInput.camera.active = true;
+                    touchInput.camera.startX = x;
+                    touchInput.camera.startY = y;
+                    touchInput.camera.touchId = touch.identifier;
+                }
+            }
+        }
+        
+        function handleTouchMove(e) {
+            e.preventDefault();
+            
+            for (let i = 0; i < e.changedTouches.length; i++) {
+                const touch = e.changedTouches[i];
+                const rect = renderer.domElement.getBoundingClientRect();
+                const x = touch.clientX - rect.left;
+                const y = touch.clientY - rect.top;
+                
+                // ジョイスティック操作
+                if (touchInput.joystick.active && touch.identifier === touchInput.joystick.touchId) {
+                    const joystickRect = document.getElementById('joystickBase').getBoundingClientRect();
+                    const centerX = joystickRect.left + joystickRect.width / 2;
+                    const centerY = joystickRect.top + joystickRect.height / 2;
+                    
+                    let deltaX = touch.clientX - centerX;
+                    let deltaY = touch.clientY - centerY;
+                    
+                    const distance = Math.sqrt(deltaX * deltaX + deltaY * deltaY);
+                    const maxDistance = 30;
+                    
+                    if (distance > maxDistance) {
+                        deltaX = (deltaX / distance) * maxDistance;
+                        deltaY = (deltaY / distance) * maxDistance;
+                    }
+                    
+                    touchInput.joystick.x = deltaX / maxDistance;
+                    touchInput.joystick.y = deltaY / maxDistance;
+                    
+                    const stick = document.getElementById('joystickStick');
+                    stick.style.transform = `translate(calc(-50% + ${deltaX}px), calc(-50% + ${deltaY}px))`;
+                }
+                
+                // カメラ操作
+                if (touchInput.camera.active && touch.identifier === touchInput.camera.touchId) {
+                    const deltaX = x - touchInput.camera.startX;
+                    const deltaY = y - touchInput.camera.startY;
+                    
+                    cameraAngle -= deltaX * 0.005;
+                    cameraPitch += deltaY * 0.003;
+                    cameraPitch = Math.max(-Math.PI / 3, Math.min(Math.PI / 3, cameraPitch));
+                    
+                    touchInput.camera.startX = x;
+                    touchInput.camera.startY = y;
+                }
+            }
+        }
+        
+        function handleTouchEnd(e) {
+            e.preventDefault();
+            
+            for (let i = 0; i < e.changedTouches.length; i++) {
+                const touch = e.changedTouches[i];
+                
+                if (touchInput.joystick.active && touch.identifier === touchInput.joystick.touchId) {
+                    touchInput.joystick.active = false;
+                    touchInput.joystick.x = 0;
+                    touchInput.joystick.y = 0;
+                    touchInput.joystick.touchId = null;
+                    
+                    const stick = document.getElementById('joystickStick');
+                    stick.style.transform = 'translate(-50%, -50%)';
+                }
+                
+                if (touchInput.camera.active && touch.identifier === touchInput.camera.touchId) {
+                    touchInput.camera.active = false;
+                    touchInput.camera.touchId = null;
+                }
+                
+                if (touchInput.attack.active) {
+                    touchInput.attack.active = false;
+                }
+            }
+        }
+        
+        // イベントリスナー
+        document.addEventListener('touchstart', handleTouchStart, { passive: false });
+        document.addEventListener('touchmove', handleTouchMove, { passive: false });
+        document.addEventListener('touchend', handleTouchEnd, { passive: false });
+        document.addEventListener('touchcancel', handleTouchEnd, { passive: false });
+        
+        // PC用キーボード操作
+        const keys = {};
+        document.addEventListener('keydown', (e) => {
+            keys[e.key.toLowerCase()] = true;
+            if (e.key === ' ') {
+                e.preventDefault();
+                shoot();
+            }
+        });
+        document.addEventListener('keyup', (e) => {
+            keys[e.key.toLowerCase()] = false;
+        });
+        
+        // リサイズ対応
+        window.addEventListener('resize', () => {
+            camera.aspect = window.innerWidth / window.innerHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+        });
+        
+        // アニメーションループ
+        function animate() {
+            requestAnimationFrame(animate);
+            
+            if (!gameState.isGameOver) {
+                // プレイヤー移動（ジョイスティック）
+                if (touchInput.joystick.active) {
+                    const moveSpeed = 0.1;
+                    const forward = new THREE.Vector3(0, 0, -1);
+                    const right = new THREE.Vector3(1, 0, 0);
+                    
+                    forward.applyAxisAngle(new THREE.Vector3(0, 1, 0), cameraAngle);
+                    right.applyAxisAngle(new THREE.Vector3(0, 1, 0), cameraAngle);
+                    
+                    player.position.add(forward.multiplyScalar(-touchInput.joystick.y * moveSpeed));
+                    player.position.add(right.multiplyScalar(touchInput.joystick.x * moveSpeed));
+                }
+                
+                // PC用移動
+                const moveSpeed = 0.1;
+                const forward = new THREE.Vector3(0, 0, -1);
+                const right = new THREE.Vector3(1, 0, 0);
+                
+                forward.applyAxisAngle(new THREE.Vector3(0, 1, 0), cameraAngle);
+                right.applyAxisAngle(new THREE.Vector3(0, 1, 0), cameraAngle);
+                
+                if (keys['w']) player.position.add(forward.clone().multiplyScalar(moveSpeed));
+                if (keys['s']) player.position.add(forward.clone().multiplyScalar(-moveSpeed));
+                if (keys['a']) player.position.add(right.clone().multiplyScalar(-moveSpeed));
+                if (keys['d']) player.position.add(right.clone().multiplyScalar(moveSpeed));
+                if (keys['arrowleft']) cameraAngle += 0.05;
+                if (keys['arrowright']) cameraAngle -= 0.05;
+                
+                // プレイヤーの向き
+                player.rotation.y = cameraAngle;
+                
+                // 敵AI
+                enemyAI();
+            }
+            
+            // 弾丸更新
+            for (let i = bullets.length - 1; i >= 0; i--) {
+                const bullet = bullets[i];
+                bullet.position.add(bullet.userData.velocity);
+                bullet.userData.life--;
+                
+                if (bullet.userData.life <= 0 || Math.abs(bullet.position.x) > 30 || Math.abs(bullet.position.z) > 30) {
+                    scene.remove(bullet);
+                    bullets.splice(i, 1);
+                }
+            }
+            
+            for (let i = enemyBullets.length - 1; i >= 0; i--) {
+                const bullet = enemyBullets[i];
+                bullet.position.add(bullet.userData.velocity);
+                bullet.userData.life--;
+                
+                if (bullet.userData.life <= 0 || Math.abs(bullet.position.x) > 30 || Math.abs(bullet.position.z) > 30) {
+                    scene.remove(bullet);
+                    enemyBullets.splice(i, 1);
+                }
+            }
+            
+            // 当たり判定
+            checkCollisions();
+            
+            // ヒットエフェクト解除
+            if (Date.now() - enemy.userData.hitTime > 200) {
+                enemy.children.forEach(child => {
+                    if (child.material) {
+                        child.material.emissive.setHex(enemy.userData.originalColor);
+                        child.material.emissiveIntensity = 0.3;
+                    }
+                });
+            }
+            
+            // カメラ更新
+            const camDistance = 8;
+            camera.position.x = player.position.x + Math.sin(cameraAngle) * camDistance * Math.cos(cameraPitch);
+            camera.position.z = player.position.z + Math.cos(cameraAngle) * camDistance * Math.cos(cameraPitch);
+            camera.position.y = player.position.y + 3 + Math.sin(cameraPitch) * camDistance;
+            camera.lookAt(player.position.x, player.position.y + 1, player.position.z);
+            
+            renderer.render(scene, camera);
+        }
+        
+        animate();
+    </script>
+</body>
+</html>
